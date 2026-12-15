@@ -16,3 +16,10 @@ a package is L020-base-virtual's.
 
 Registered as the `extent` hook, and evaluated by intercept in front of the evaluation core where its walk
 over a flat package cannot go: a child that is itself a package, or an empty base object at the node.
+
+A package's keys are strings, so a segment the type checker knows is no string over a package is
+an undefined ref: a composite segment at the root or one step down (`data.a[[1]]`), and a variable
+already fixed to a non-string (`k := 1; data.a.b[k]`). A variable a package ref binds is a string,
+so fixing it to a non-string later in the body is a match error. A ground non-string segment
+deeper than one step (`data.a.b[1]`) is simply undefined. A dispatched suffix naming a function
+of the child (`data.a[x].f`) reads nothing, as functions are no document.

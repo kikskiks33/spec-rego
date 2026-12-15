@@ -87,3 +87,23 @@ test('undefined places stay undefined', () => {
   assert.equal(rego({ modules: flat, query: 'data.test.undef' }), '[]');
   assert.equal(rego({ modules: flat, query: 'k := "nope"; data.test[k]' }), '[]');
 });
+
+test('a segment a package cannot hold is an undefined ref', () => {
+  const typeError = (message) => (err) => err.name === 'RegoError'
+    && err.code === 'rego_type_error' && err.message === message;
+  assert.throws(() => rego({ modules: nested, query: 'data.a[[1]]' }),
+    typeError('undefined ref: data.a[[1]]'));
+  assert.throws(() => rego({ modules: nested, query: 'data[[x]] = y' }),
+    typeError('undefined ref: data[[x]]'));
+  assert.throws(() => rego({ modules: nested, query: 'k := 1; data.a.b[k]' }),
+    typeError('undefined ref: data.a.b[k]'));
+  assert.throws(() => rego({ modules: nested, query: 'data.a[x] = y; x = 1' }),
+    typeError('match error'));
+  // A ground non-string segment below the first step is simply undefined, not an error.
+  assert.equal(rego({ modules: nested, query: 'data.a.b[1]' }), '[]');
+  // A suffix naming a function of a dispatched child reads nothing.
+  const withFn = ['package a.b\np := 1\nf(x) := x\n', 'package a.c\np := 2\n'];
+  assert.equal(rego({ modules: withFn, query: 'data.a[x].f' }), '[]');
+  assert.throws(() => rego({ modules: withFn, query: 'count(data.a.b.f)' }),
+    typeError('function data.a.b.f used as reference, not called'));
+});

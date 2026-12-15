@@ -43,7 +43,26 @@ export function compileProgram(modules, query) {
     try {
       stage(program);
     } catch (error) {
-      if (!reviews.some((review) => review(name, error, program) === true)) throw error;
+      let accepted;
+      try {
+        accepted = reviews.some((review) => review(name, error, program) === true);
+      } catch (reviewError) {
+        // A function read as a reference is OPA's only error there; the invalid-argument error a
+        // builtin raises on the same ref is not reported beside it.
+        const errors = reviewError?.errors;
+        const fnError = Array.isArray(errors) && errors.find((e) => e.message?.startsWith('function ')
+          && e.message.includes('used as reference'));
+        const refName = fnError && fnError.message.slice('function '.length, -' used as reference, not called'.length);
+        const inQuery = refName && JSON.stringify(program.query).includes(`"text":"${refName}"`);
+        if (fnError && inQuery && errors.length > 1
+          && errors.every((e) => e === fnError || e.message.includes('invalid argument'))) {
+          throw Object.assign(new Error(fnError.message), {
+            name: reviewError.name, code: fnError.code, errors: [fnError],
+          });
+        }
+        throw reviewError;
+      }
+      if (!accepted) throw error;
     }
   }
   for (const finish of finishers) finish(program);

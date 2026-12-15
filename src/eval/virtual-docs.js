@@ -20,9 +20,10 @@
 
 import { evaluate, intercept } from '../core/eval.js';
 import { defineHook } from '../core/registry.js';
-import { nodeAt } from '../core/rule-tree.js';
+import { childOf, nodeAt } from '../core/rule-tree.js';
 import { askRule } from '../core/rule-values.js';
 import { compare, isNumber, isObject, isString, objectOf } from '../core/value.js';
+import './virtual-docs/undefined-refs.js';
 
 // The document one child of a package contributes to the extent above it, or undefined when it contributes
 // nothing: a function, or a rule set no definition gives a value.
@@ -92,6 +93,9 @@ function* dispatch(ref, env, node, at, name, keys) {
   const children = [...node.children.values()].sort((a, b) => compare(a.key, b.key));
   for (const child of children) {
     if (child.rules?.kind === 'function') continue;
+    // A suffix that names a function of the child reads nothing: functions are no document, and
+    // dispatching to one is undefined, not the ground ref's function-as-reference error.
+    if (suffixIsFunction(child, ref.path.slice(at + 1))) continue;
     const named = { ...ref, path: [...keys.map(scalarOf), scalarOf(child.key), ...ref.path.slice(at + 1)] };
     yield* evaluate(named, env.bind(name, child.key));
   }
@@ -131,3 +135,14 @@ intercept('node', 'Ref', (ref, env, next) => {
   if (!needsDispatch(node, baseAt(env.ctx.data, open.keys))) return next();
   return dispatch(ref, env, node, open.at, open.name, open.keys);
 });
+
+// Whether the ground suffix segments name a function below `node`.
+function suffixIsFunction(node, suffix) {
+  let cur = node;
+  for (const seg of suffix) {
+    if (seg.kind !== 'Scalar') return false;
+    cur = childOf(cur, seg.value);
+    if (cur === undefined) return false;
+  }
+  return suffix.length > 0 && cur.rules?.kind === 'function';
+}
