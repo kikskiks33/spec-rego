@@ -1,0 +1,18 @@
+# L019-virtual-docs: Virtual documents
+
+A ref that stops above rules reads the package as an object: the extent of a rule-tree node that holds no
+rules is the object of its children's documents. A child holding rules contributes that rule set's value —
+complete, partial set and partial object alike — a function contributes nothing, and neither does a rule set
+that is undefined; a child that is itself a package contributes its own extent, so an empty package, and a
+package whose rules below it are all undefined, still stand as `{}`.
+
+A variable in a ref over the rule tree ranges over the node's children in key order, and the rest of the ref
+then reads each child by the ground ref that names it (dynamic dispatch): `data.a[x].q` answers from each
+child's `q` alone, so a conflicting sibling rule of `q` raises nothing there, while `data.a[x]` reading the
+child whole does raise it. The variable is bound before the rest of the ref runs, so a later segment may name
+it again, and a computed segment before it (`data[input.k][x]`) is evaluated first. An empty base document
+at the node (`data: {}`) still leaves the variable to the rules; base data with keys of its own merged under
+a package is L020-base-virtual's.
+
+Registered as the `extent` hook, and evaluated by intercept in front of the evaluation core where its walk
+over a flat package cannot go: a child that is itself a package, or an empty base object at the node.
