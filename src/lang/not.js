@@ -1,7 +1,7 @@
 // L021-not: Negation: `not expr`, undefined as true (DESIGN.md "Leaves"). The literal holds
 // once, exactly when its expression has no solution under the bindings around it, so an
 // undefined or false expression makes it hold and nothing it binds escapes. That reading
-// lives in the shared core (core/negation.js, imported here): what OPA takes out of the
+// lives in the shared core (core/negation.js): what OPA takes out of the
 // expression is evaluated first, outside, binding the variables of its refs there, unless
 // the module imports the keyword (`future.keywords.not`, all of `future.keywords`, or
 // `rego.v2`), where all of it is evaluated inside and an undefined part makes it hold.
@@ -15,7 +15,13 @@
 // parenthesised term, as OPA reads them. `import future.keywords` also enables `and`/`or`
 // after a negated literal, which the parser core records only for the narrower imports.
 
-import '../core/negation.js';
+// NOTE: core/negation.js is deliberately not imported here. It registers its `Not`
+// intercept when loaded, and intercepts chain latest-first: loading it from this leaf
+// (which the wiring loads before lang/in.js) would put lang/in.js's negated-member
+// intercept in front of it, so `not 1 in input.a` with `input.a` undefined would hold
+// instead of staying undefined as OPA reads it (the member operands are taken out of
+// the negation and evaluated outside). lang/every.js loads core/negation.js after
+// lang/in.js, which keeps the core's reading in front.
 import { evalLiteral } from '../core/eval.js';
 import { defineNode, defineSyntax, syntaxOf } from '../core/registry.js';
 import { ASSIGN, UNIFY } from '../core/syntax.js';

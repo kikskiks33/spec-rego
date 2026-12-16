@@ -67,6 +67,17 @@ test('with modifiers and and/or after a negated literal', () => {
   assert.deepEqual(run(chain, '{"a":1,"b":1}'), []);
 });
 
+test('membership operands are taken out of the negation', () => {
+  // OPA evaluates the operands of `in` outside the negation, so an undefined
+  // operand leaves the whole literal undefined instead of making it hold.
+  assert.deepEqual(run(['package t\np if { not 1 in input.a }'], '{}'), []);
+  assert.deepEqual(run(['package t\np if { not 1 in input.a }'], '{"a":[2]}'), [true]);
+  assert.deepEqual(run(['package t\np if { not 1 in input.a }'], '{"a":[1]}'), []);
+  assert.deepEqual(run(['package t\np if { x := 1; not x in input.a }'], '{}'), []);
+  assert.deepEqual(run(['package t\np if { not input.a in [1, 2] }'], '{}'), []);
+  assert.deepEqual(run(['package t\np if { not input.a in [1, 2] }'], '{"a":3}'), [true]);
+});
+
 test('assign inside a negation is a compile error', () => {
   assert.throws(
     () => run(['package t\np if { not x := 1 }']),
