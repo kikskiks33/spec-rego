@@ -55,7 +55,7 @@ export function compileProgram(modules, query) {
         const refName = fnError && fnError.message.slice('function '.length, -' used as reference, not called'.length);
         const inQuery = refName && JSON.stringify(program.query).includes(`"text":"${refName}"`);
         if (fnError && inQuery && errors.length > 1
-          && errors.every((e) => e === fnError || e.message.includes('invalid argument'))) {
+          && errors.every((e) => e.message === fnError.message || e.message.includes('invalid argument'))) {
           throw Object.assign(new Error(fnError.message), {
             name: reviewError.name, code: fnError.code, errors: [fnError],
           });

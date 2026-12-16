@@ -107,3 +107,38 @@ test('a segment a package cannot hold is an undefined ref', () => {
   assert.throws(() => rego({ modules: withFn, query: 'count(data.a.b.f)' }),
     typeError('function data.a.b.f used as reference, not called'));
 });
+
+test('a segment of known non-string type over a package is an undefined ref', () => {
+  const typeError = (message) => (err) => err.name === 'RegoError'
+    && err.code === 'rego_type_error' && err.message === message;
+  const modules = ['package test\np := 1\nq := "s"\nf(x) := x + 1\n'];
+  assert.throws(() => rego({ modules, query: 'x := data.test[count([1])]' }),
+    typeError('undefined ref: data.test[count([1])]'));
+  assert.throws(() => rego({ modules, query: 'x := data.test[plus(1, 2)]' }),
+    typeError('undefined ref: data.test[plus(1, 2)]'));
+  assert.throws(() => rego({ modules, query: 'x := data.test[data.test.p]' }),
+    typeError('undefined ref: data.test[data.test.p]'));
+  assert.throws(() => rego({ modules, query: 'k := data.test.p; x := data.test[k]' }),
+    typeError('undefined ref: data.test[k]'));
+  assert.throws(() => rego({ modules, query: 'k := data.test.f(1); x := data.test[k]' }),
+    typeError('undefined ref: data.test[k]'));
+  assert.throws(() => rego({ modules, query: 'some k in [1, 2]; x := data.test[k]' }),
+    typeError('undefined ref: data.test[k]'));
+  assert.throws(() => rego({ modules, query: 'some k, v in {1: "a"}; x := data.test[k]' }),
+    typeError('undefined ref: data.test[k]'));
+  assert.throws(() => rego({ modules, query: 'k := [1, 2][_]; x := data.test[k]' }),
+    typeError('undefined ref: data.test[k]'));
+  // `k in <non-strings>` against a package ref binding k is the match error, either way round.
+  assert.throws(() => rego({ modules, query: 'k in [1, 2]; x := data.test[k]' }),
+    typeError('match error'));
+  assert.throws(() => rego({ modules, query: 'data.test[k] = v; k in [1, 2]' }),
+    typeError('match error'));
+  // A function read as a reference is the only error, even compared with itself.
+  assert.throws(() => rego({ modules, query: 'data.test.f == data.test.f' }),
+    typeError('function data.test.f used as reference, not called'));
+  // String-typed segments and mixed collections stay allowed.
+  assert.equal(rego({ modules, query: 'some k in [1, "p"]; x := data.test[k]' }),
+    '[{"bindings":{"k":"p","x":1},"expressions":[{"text":"some k in [1, \\"p\\"]","value":true},'
+    + '{"text":"x := data.test[k]","value":true}]}]');
+  assert.equal(rego({ modules, query: 'k := data.test.q; x := data.test[k]' }), '[]');
+});

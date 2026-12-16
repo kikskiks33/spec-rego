@@ -3,12 +3,15 @@
 import { afterStages, onStageError } from '../../core/compile.js';
 import { CODES, regoError } from '../../core/errors.js';
 import { nodeAt } from '../../core/rule-tree.js';
-import { isNumber, isString } from '../../core/value.js';
+import { isString } from '../../core/value.js';
+import { domainTypes, fixedType } from './fixed-types.js';
 
 // Undefined refs over a package. A package's keys are strings, so OPA's type checker refuses a
 // segment it knows is no string over a node that holds rules below it: a composite segment
 // (`data.a[[1]]`) at the root or one step down, and a variable the body has already fixed to a
-// non-string (`k := 1; data.a.b[k]`) at any depth. A ground non-string segment deeper than one
+// non-string (`k := 1; data.a.b[k]`, `some k in [1]; data.test[k]`, a call or ref segment of
+// known non-string type, `data.test[count([1])]`) at any depth. `k in [1]` against a package
+// ref binding `k` is instead the match error, either way round. A ground non-string segment deeper than one
 // step (`data.a.b[1]`) it allows, as a place that is simply undefined; the modules stage refuses
 // that one too, so that refusal is reviewed and let through. A variable a package ref binds is a
 // string, so fixing it to a non-string later in the body is OPA's match error.
@@ -31,40 +34,7 @@ function nodeBefore(tree, path, i) {
 }
 
 const COMPOSITE = new Set(['ArrayTerm', 'ObjectTerm', 'SetTerm']);
-const NUMERIC = new Set(['count', 'sum', 'product', 'max', 'min', 'abs', 'ceil', 'floor', 'round']);
-const STRINGY = new Set(['concat', 'sprintf', 'type_name']);
 const LITERALS = new Set(['Expr', 'Every', 'Some', 'SomeIn', 'And', 'Or', 'Not', 'With']);
-
-// The coarse type of a literal collection element a ref reads: `[1][0]`, `{"a": 1}.a`.
-function elementType(term, env) {
-  const seg = term.path[0];
-  if (term.head.kind === 'ArrayTerm' && isNumber(seg.value)) {
-    const item = term.head.items[Number(seg.value.text)];
-    return item === undefined ? null : fixedType(item, env);
-  }
-  if (term.head.kind === 'ObjectTerm') {
-    const entry = term.head.entries.find(([k]) => k.kind === 'Scalar' && k.value === seg.value);
-    return entry === undefined ? null : fixedType(entry[1], env);
-  }
-  return null;
-}
-
-// The coarse type of a term a body fixes a variable to: 'string', 'other', or null when unknown.
-function fixedType(term, env) {
-  if (term.kind === 'Scalar') return isString(term.value) ? 'string' : 'other';
-  if (COMPOSITE.has(term.kind)) return 'other';
-  if (term.kind === 'Template') return 'string';
-  if (term.kind === 'Var') return env.get(term.name) ?? null;
-  if (term.kind === 'Ref' && term.path.length === 1 && term.path[0].kind === 'Scalar') {
-    return elementType(term, env);
-  }
-  if (term.kind === 'Call') {
-    const name = term.fn?.head?.name;
-    if (name === 'set' || NUMERIC.has(name)) return 'other';
-    if (STRINGY.has(name)) return 'string';
-  }
-  return null;
-}
 
 // A term as OPA writes it in an undefined-ref message.
 function termText(term) {
@@ -96,6 +66,15 @@ function refTextOf(ref) {
 const isDataRef = (value) => value.kind === 'Ref'
   && value.head?.kind === 'Var' && value.head.name === 'data';
 
+// Whether a segment over a package is one OPA's type checker refuses: a composite at the
+// root or one step down, or a call/ref of known non-string type at any depth.
+function segmentRefused(seg, i, env, tree) {
+  const composite = COMPOSITE.has(seg.kind)
+    || (seg.kind === 'Call' && seg.fn?.head?.name === 'set');
+  if (i <= 1 && composite) return true;
+  return (seg.kind === 'Call' || seg.kind === 'Ref') && fixedType(seg, env, tree) === 'other';
+}
+
 function checkRef(ref, tree, env, bound, allowFunction) {
   const ground = ref.path.length > 0
     && ref.path.every((seg) => seg.kind === 'Scalar' && isString(seg.value));
@@ -106,9 +85,9 @@ function checkRef(ref, tree, env, bound, allowFunction) {
   for (let i = 0; i < ref.path.length; i += 1) {
     const seg = ref.path[i];
     if (!isPackage(nodeBefore(tree, ref.path, i))) continue;
-    const composite = COMPOSITE.has(seg.kind)
-      || (seg.kind === 'Call' && seg.fn?.head?.name === 'set');
-    if (i <= 1 && composite) throw regoError(CODES.type, `undefined ref: ${refTextOf(ref)}`);
+    if (segmentRefused(seg, i, env, tree)) {
+      throw regoError(CODES.type, `undefined ref: ${refTextOf(ref)}`);
+    }
     if (seg.kind !== 'Var') continue;
     if (env.get(seg.name) === 'other') {
       throw regoError(CODES.type, `undefined ref: ${refTextOf(ref)}`);
@@ -131,10 +110,10 @@ function fixedPairs(term) {
   return pairs;
 }
 
-function applyPairs(pairs, env, ownBound) {
+function applyPairs(pairs, env, ownBound, tree) {
   for (const [varTerm, valueTerm] of pairs) {
     if (varTerm.kind !== 'Var') continue;
-    const type = fixedType(valueTerm, env);
+    const type = fixedType(valueTerm, env, tree);
     if (type === null) continue;
     if (type === 'other' && ownBound?.has(varTerm.name) && !env.has(varTerm.name)) {
       throw regoError(CODES.type, 'match error');
@@ -146,7 +125,10 @@ function applyPairs(pairs, env, ownBound) {
 // A rule's or comprehension's value/key/term, checked under the types its body fixes.
 function checkWithBody(value, ctx) {
   const bodyEnv = new Map(ctx.env);
-  for (const literal of value.body) applyPairs(fixedPairs(literal?.term), bodyEnv, null);
+  for (const literal of value.body) {
+    applyPairs(fixedPairs(literal?.term), bodyEnv, null, ctx.tree);
+    applySomeIn(literal, bodyEnv, ctx.tree);
+  }
   for (const field of ['value', 'key', 'term']) {
     if (value[field]) checkValue(value[field], { ...ctx, env: bodyEnv });
   }
@@ -179,13 +161,54 @@ function checkValue(value, ctx) {
   else checkEntries(value, ctx);
 }
 
+// A `some k, v in <collection>` literal fixes its variables to the collection's key and
+// value types for the rest of the body.
+function applySomeIn(literal, env, tree) {
+  if (literal?.kind !== 'SomeIn') return;
+  const types = domainTypes(literal.domain, env, tree);
+  for (const [term, type] of [[literal.key, types.key], [literal.value, types.value]]) {
+    if (term?.kind === 'Var' && type !== null && !env.has(term.name)) env.set(term.name, type);
+  }
+}
+
+// The variables a body's own data refs bind as package keys, nested bodies left out.
+function packageBoundVars(body, tree) {
+  const bound = new Set();
+  const walk = (value, seen) => {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value.body) && ('value' in value || 'key' in value || 'term' in value)) return;
+    if (isDataRef(value)) {
+      value.path.forEach((seg, i) => {
+        if (seg.kind === 'Var' && isPackage(nodeBefore(tree, value.path, i))) bound.add(seg.name);
+      });
+    }
+    for (const [key, item] of Object.entries(value)) {
+      if (key !== 'tree' && key !== 'target' && !(value.kind === 'Call' && key === 'fn')) walk(item, seen);
+    }
+  };
+  for (const literal of body) walk(literal, new Set());
+  return bound;
+}
+
 // One body, literal by literal: refs are checked against the types fixed so far, and an
-// assign/eq fixing a package-bound variable to a non-string is the match error.
+// assign/eq fixing a package-bound variable to a non-string is the match error, as is
+// `k in <non-strings>` for a variable a package ref in the body binds.
 function checkBody(body, ctx) {
+  const bound = packageBoundVars(body, ctx.tree);
+  for (const literal of body) {
+    const term = literal?.term;
+    if (term?.kind === 'Call' && term.fn?.head?.name === 'internal.member_2'
+      && term.args[0]?.kind === 'Var' && bound.has(term.args[0].name)
+      && domainTypes(term.args[1], ctx.env, ctx.tree).value === 'other') {
+      throw regoError(CODES.type, 'match error');
+    }
+  }
   const ownBound = new Set();
   for (const literal of body) {
     checkValue(literal, { ...ctx, bound: ownBound });
-    applyPairs(fixedPairs(literal?.term), ctx.env, ownBound);
+    applyPairs(fixedPairs(literal?.term), ctx.env, ownBound, ctx.tree);
+    applySomeIn(literal, ctx.env, ctx.tree);
   }
 }
 

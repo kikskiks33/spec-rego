@@ -18,8 +18,12 @@ Registered as the `extent` hook, and evaluated by intercept in front of the eval
 over a flat package cannot go: a child that is itself a package, or an empty base object at the node.
 
 A package's keys are strings, so a segment the type checker knows is no string over a package is
-an undefined ref: a composite segment at the root or one step down (`data.a[[1]]`), and a variable
-already fixed to a non-string (`k := 1; data.a.b[k]`). A variable a package ref binds is a string,
-so fixing it to a non-string later in the body is a match error. A ground non-string segment
-deeper than one step (`data.a.b[1]`) is simply undefined. A dispatched suffix naming a function
-of the child (`data.a[x].f`) reads nothing, as functions are no document.
+an undefined ref: a composite segment at the root or one step down (`data.a[[1]]`), a variable
+already fixed to a non-string (`k := 1; data.a.b[k]`, `some k in [1]; data.test[k]`,
+`k := [1, 2][_]`), and a call or ref segment of known non-string type (`data.test[count([1])]`,
+`data.test[data.test.p]` where `p` is a number). A variable a package ref binds is a string,
+so fixing it to a non-string later in the body is a match error, as is `k in [1]` against such
+a ref either way round. A ground non-string segment deeper than one step (`data.a.b[1]`) is
+simply undefined. A dispatched suffix naming a function of the child (`data.a[x].f`) reads
+nothing, as functions are no document, and a function read as a reference
+(`data.test.f == data.test.f`) is OPA's only error there.
